@@ -113,7 +113,15 @@ func handleEvent() {
 	}
 
 	for len(screen.DrawChan()) > 0 || len(screen.Events) > 0 {
-		DoEvent()
+		// DoEvent binds a runtime's state before it draws, so hand it the
+		// state the test has now.
+		rt := &pscalRuntimeState{
+			screen:   screen.Screen,
+			events:   screen.Events,
+			drawChan: screen.DrawChan(),
+		}
+		pscalCaptureRuntimeStateLocked(rt)
+		DoEvent(rt)
 	}
 }
 
