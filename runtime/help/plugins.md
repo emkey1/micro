@@ -55,7 +55,8 @@ that micro defines:
 * `postinit()`: initialization function called after the `init()` function of
    all plugins has been called.
 
-* `deinit()`: cleanup function called when your plugin is unloaded or reloaded.
+* `deinit()`: cleanup function called when your plugin is unloaded, reloaded or
+   micro exited.
 
 * `onBufferOpen(buf)`: runs when a buffer is opened. The input contains
    the buffer object.
@@ -518,7 +519,7 @@ If you'd like to publish a plugin you've made as an official plugin, you should
 upload your plugin online (preferably to Github) and add a `repo.json` file.
 This file will contain the metadata for your plugin. Here is an example:
 
-```json
+```jsonc
 [{
   "Name": "pluginname",
   "Description": "Here is a nice concise description of my plugin",

@@ -1,7 +1,6 @@
 <img alt="micro logo" src="./assets/micro-logo-drop.svg" width="500px"/>
 
 ![Test Workflow](https://github.com/micro-editor/micro/actions/workflows/test.yaml/badge.svg)
-[![Go Report Card](https://goreportcard.com/badge/github.com/micro-editor/micro/v2)](https://goreportcard.com/report/github.com/micro-editor/micro/v2)
 [![Release](https://img.shields.io/github/release/micro-editor/micro.svg?label=Release)](https://github.com/micro-editor/micro/releases)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/micro-editor/micro/blob/master/LICENSE)
 [![Join the chat at https://gitter.im/zyedidia/micro](https://badges.gitter.im/zyedidia/micro.svg)](https://gitter.im/zyedidia/micro?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge)
@@ -74,7 +73,7 @@ To uninstall micro, simply remove the binary, and the configuration directory at
 
 #### Third-party quick-install script
 
-```bash
+```sh
 curl https://getmic.ro | bash
 ```
 
@@ -84,13 +83,13 @@ The script will place the micro binary in the current directory. From there, you
 
 With [Eget](https://github.com/zyedidia/eget) installed, you can easily get a pre-built binary:
 
-```
+```sh
 eget micro-editor/micro
 ```
 
 Use `--tag VERSION` to download a specific tagged version.
 
-```
+```sh
 eget --tag nightly micro-editor/micro # download the nightly version (compiled every day at midnight UTC)
 eget --tag v2.0.8 micro-editor/micro  # download version 2.0.8 rather than the latest release
 ```
@@ -103,7 +102,7 @@ See [Eget](https://github.com/zyedidia/eget) for more information.
 
 You can install micro using Homebrew on Mac:
 
-```
+```sh
 brew install micro
 ```
 
@@ -111,9 +110,9 @@ brew install micro
 key. By default, macOS terminals do not forward alt key events. To fix this, please see
 the section on [macOS terminals](https://github.com/micro-editor/micro#macos-terminal) further below.
 
-On Linux, you can install micro through [snap](https://snapcraft.io/docs/core/install)
+On Linux, you can install micro through [snap](https://snapcraft.io/docs/installing-snapd)
 
-```
+```sh
 snap install micro --classic
 ```
 
@@ -140,6 +139,8 @@ for other operating systems. These packages are not guaranteed to be up-to-date.
     * `choco install micro`.
     * `scoop install micro`.
     * `winget install zyedidia.micro`
+* FreeBSD: Available in the ports tree (`editors/micro`) and also available as a binary package.
+    * `pkg install micro`.
 * OpenBSD: Available in the ports tree and also available as a binary package.
     * `pkg_add -v micro`.
 * NetBSD, macOS, Linux, Illumos, etc. with [pkgsrc](https://www.pkgsrc.org/)-current:
@@ -164,7 +165,7 @@ If your operating system does not have a binary release, but does run Go, you ca
 
 Make sure that you have Go version 1.19 or greater and Go modules are enabled.
 
-```
+```sh
 git clone https://github.com/micro-editor/micro
 cd micro
 make build
@@ -183,9 +184,9 @@ and doesn't disable debug mode.
 ### Fully static or dynamically linked binary
 
 By default, the micro binary is linked statically to increase the portability of the prebuilt binaries.
-This behavior can simply be overriden by providing `CGO_ENABLED=1` to the build target.
+This behavior can simply be overridden by providing `CGO_ENABLED=1` to the build target.
 
-```
+```sh
 CGO_ENABLED=1 make build
 ```
 
@@ -232,7 +233,7 @@ than the Windows default.
 Cygwin, Mingw, and Plan9 are unfortunately not officially supported. In Cygwin and Mingw, micro will often work when run using
 the `winpty` utility:
 
-```
+```sh
 winpty micro.exe ...
 ```
 
@@ -280,6 +281,6 @@ If you find any bugs, please report them! I am also happy to accept pull request
 You can use the [GitHub issue tracker](https://github.com/micro-editor/micro/issues)
 to report bugs, ask questions, or suggest new features.
 
-For a more informal setting to discuss the editor, you can join the [Gitter chat](https://gitter.im/zyedidia/micro) or the [Discord](https://discord.gg/nhWR6armnR). You can also use the [Discussions](https://github.com/micro-editor/micro/discussions) section on Github for a forum-like setting or for Q&A.
+For a more informal setting to discuss the editor, you can join the [Gitter chat](https://gitter.im/zyedidia/micro) or the [Discord](https://discord.gg/nhWR6armnR). You can also use the [Discussions](https://github.com/micro-editor/micro/discussions) section on GitHub for a forum-like setting or for Q&A.
 
 Sometimes I am unresponsive, and I apologize! If that happens, please ping me.

@@ -40,6 +40,7 @@ type PluginPackage struct {
 	Name        string
 	Description string
 	Author      string
+	Website     string
 	Tags        []string
 	Versions    PluginVersions
 	Builtin     bool
@@ -48,7 +49,7 @@ type PluginPackage struct {
 // PluginPackages is a list of PluginPackage instances.
 type PluginPackages []*PluginPackage
 
-// PluginVersion descripes a version of a PluginPackage. Containing a version, download url and also dependencies.
+// PluginVersion describes a version of a PluginPackage. Containing a version, download url and also dependencies.
 type PluginVersion struct {
 	pack    *PluginPackage
 	Version semver.Version
@@ -63,7 +64,7 @@ func (pv *PluginVersion) Pack() *PluginPackage {
 // PluginVersions is a slice of PluginVersion
 type PluginVersions []*PluginVersion
 
-// PluginDependency descripes a dependency to another plugin or micro itself.
+// PluginDependency describes a dependency to another plugin or micro itself.
 type PluginDependency struct {
 	Name  string
 	Range semver.Range
@@ -132,7 +133,7 @@ func (pc PluginChannel) Fetch(out io.Writer) PluginPackages {
 	resp, err := http.Get(string(pc))
 	if err != nil {
 		fmt.Fprintln(out, "Failed to query plugin channel:\n", err)
-		return PluginPackages{}
+		return nil
 	}
 	defer resp.Body.Close()
 	decoder := json5.NewDecoder(resp.Body)
@@ -140,7 +141,7 @@ func (pc PluginChannel) Fetch(out io.Writer) PluginPackages {
 	var repositories []PluginRepository
 	if err := decoder.Decode(&repositories); err != nil {
 		fmt.Fprintln(out, "Failed to decode channel data:\n", err)
-		return PluginPackages{}
+		return nil
 	}
 	return fetchAllSources(len(repositories), func(i int) PluginPackages {
 		return repositories[i].Fetch(out)
@@ -152,15 +153,25 @@ func (pr PluginRepository) Fetch(out io.Writer) PluginPackages {
 	resp, err := http.Get(string(pr))
 	if err != nil {
 		fmt.Fprintln(out, "Failed to query plugin repository:\n", err)
-		return PluginPackages{}
+		return nil
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintf(out, "Skipped: %s\n", pr)
+		fmt.Fprintf(out, " Reason: Server error %d (%s)\n", resp.StatusCode,
+			http.StatusText(resp.StatusCode))
+		return nil
+	}
+
 	decoder := json5.NewDecoder(resp.Body)
 
 	var plugins PluginPackages
 	if err := decoder.Decode(&plugins); err != nil {
-		fmt.Fprintln(out, "Failed to decode repository data:\n", err)
-		return PluginPackages{}
+		fmt.Fprintf(out, "Skipped: %s\n", pr)
+		fmt.Fprintf(out, " Reason: Failed to decode repository data:\n")
+		fmt.Fprintf(out, " %s\n", err)
+		return nil
 	}
 	if len(plugins) > 0 {
 		return PluginPackages{plugins[0]}
@@ -203,6 +214,7 @@ func (pp *PluginPackage) UnmarshalJSON(data []byte) error {
 		Name        string
 		Description string
 		Author      string
+		Website     string
 		Tags        []string
 		Versions    PluginVersions
 	}
@@ -212,6 +224,7 @@ func (pp *PluginPackage) UnmarshalJSON(data []byte) error {
 	pp.Name = values.Name
 	pp.Description = values.Description
 	pp.Author = values.Author
+	pp.Website = values.Website
 	pp.Tags = values.Tags
 	pp.Versions = values.Versions
 	for _, v := range pp.Versions {
@@ -331,6 +344,20 @@ pluginLoop:
 		}
 	}
 	return
+}
+
+// Print the list of plugin packages in a human-readable format
+func printPluginList(out io.Writer, plugins PluginPackages) {
+	for i, p := range plugins {
+		if i > 0 {
+			fmt.Fprintln(out)
+		}
+		if p.Website == "" {
+			fmt.Fprintf(out, "%s\n\t%s\n", p.Name, p.Description)
+		} else {
+			fmt.Fprintf(out, "%s - %s\n\t%s\n", p.Name, p.Website, p.Description)
+		}
+	}
 }
 
 func isUnknownCoreVersion() bool {
@@ -709,18 +736,16 @@ func PluginCommand(out io.Writer, cmd string, args []string) {
 		}
 	case "search":
 		plugins := SearchPlugin(out, args)
-		fmt.Fprintln(out, len(plugins), "plugins found")
-		for _, p := range plugins {
-			fmt.Fprintln(out, "----------------")
-			fmt.Fprintln(out, p.String())
+		n := len(plugins)
+		if n == 0 {
+			fmt.Fprintf(out, "No plugins found, check for typos\n")
+			return
 		}
-		fmt.Fprintln(out, "----------------")
+		fmt.Fprintf(out, "%d plugins found:\n", n)
+		printPluginList(out, plugins)
 	case "available":
-		packages := GetAllPluginPackages(out)
-		fmt.Fprintln(out, "Available Plugins:")
-		for _, pkg := range packages {
-			fmt.Fprintln(out, pkg.Name)
-		}
+		plugins := GetAllPluginPackages(out)
+		printPluginList(out, plugins)
 	default:
 		fmt.Fprintln(out, "Invalid plugin command")
 	}
