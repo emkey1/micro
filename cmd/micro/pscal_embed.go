@@ -20,6 +20,13 @@ int pscal_micro_current_stdio_fds(int *stdin_fd, int *stdout_fd) {
 	}
 	return 0;
 }
+
+// How far the event loop is with a session's input, for the host that passes it on: running, a key
+// taken up, done with it, and no more wanted.
+__attribute__((weak)) void pscal_micro_input_ready(uint64_t session_id) { (void)session_id; }
+__attribute__((weak)) void pscal_micro_input_begun(uint64_t session_id) { (void)session_id; }
+__attribute__((weak)) void pscal_micro_input_finished(uint64_t session_id) { (void)session_id; }
+__attribute__((weak)) void pscal_micro_input_closed(uint64_t session_id) { (void)session_id; }
 */
 import "C"
 
@@ -53,6 +60,13 @@ func pscalCurrentStdioFDsFromHost() (int, int, bool) {
 		return 0, 0, false
 	}
 	return int(stdinFD), int(stdoutFD), true
+}
+
+func init() {
+	pscalInputReady = func(rt *pscalRuntimeState) { C.pscal_micro_input_ready(C.uint64_t(rt.sessionID)) }
+	pscalInputBegun = func(rt *pscalRuntimeState) { C.pscal_micro_input_begun(C.uint64_t(rt.sessionID)) }
+	pscalInputFinished = func(rt *pscalRuntimeState) { C.pscal_micro_input_finished(C.uint64_t(rt.sessionID)) }
+	pscalInputClosed = func(rt *pscalRuntimeState) { C.pscal_micro_input_closed(C.uint64_t(rt.sessionID)) }
 }
 
 func pscalPopulateRuntimeLaunchContext(rt *pscalRuntimeState) {

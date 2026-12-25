@@ -86,6 +86,16 @@ type pscalRuntimeState struct {
 
 var pscalScreenBindMu sync.Mutex
 
+// What an embedding host hears of the event loop, so that it takes the terminal's input a key at a
+// time and leaves what is typed after the key that quits to whoever has the terminal next.
+var pscalInputReady, pscalInputBegun, pscalInputFinished, pscalInputClosed func(*pscalRuntimeState)
+
+func pscalNoteInput(note func(*pscalRuntimeState), rt *pscalRuntimeState) {
+	if note != nil && rt != nil && rt.embeddedMode {
+		note(rt)
+	}
+}
+
 func pscalBindRuntimeScreenLocked(rt *pscalRuntimeState) {
 	if rt == nil {
 		return
@@ -500,6 +510,7 @@ func exit(rc int) {
 }
 
 func exitWithRuntime(rt *pscalRuntimeState, rc int) {
+	pscalNoteInput(pscalInputClosed, rt)
 	if config.PluginRuntimeEnabled() {
 		if err := config.RunPluginFn("deinit"); err != nil {
 			screen.TermMessage(err)
@@ -921,6 +932,7 @@ func pscalMicroMain(rt *pscalRuntimeState) {
 		action.MainTab().CurPane().HandleCommand(cmd)
 	}
 
+	pscalNoteInput(pscalInputReady, rt)
 	for {
 		DoEvent(rt)
 	}
@@ -937,6 +949,7 @@ func DoEvent(rt *pscalRuntimeState) {
 	var timerFunc func()
 	runAutosave := false
 	runCloseTerms := false
+	handlingInput := false
 
 	// In embedded/iOS mode, bridge code updates COLUMNS/LINES for the active
 	// session and posts SIGWINCH. Polling keeps micro aligned even when terminal
@@ -974,6 +987,11 @@ func DoEvent(rt *pscalRuntimeState) {
 	case <-rt.closeTerms:
 		runCloseTerms = true
 	case event = <-rt.events:
+		if _, resize := event.(*tcell.EventResize); !resize {
+			// Not deferred: when the key quits, it is never finished with.
+			pscalNoteInput(pscalInputBegun, rt)
+			handlingInput = true
+		}
 	case <-rt.drawChan:
 		for len(rt.drawChan) > 0 {
 			<-rt.drawChan
@@ -1039,4 +1057,7 @@ func DoEvent(rt *pscalRuntimeState) {
 			screen.TermMessage(err)
 		}
 	}()
+	if handlingInput {
+		pscalNoteInput(pscalInputFinished, rt)
+	}
 }
