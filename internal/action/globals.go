@@ -10,6 +10,11 @@ var LogBufPane *BufPane
 
 // InitGlobals initializes the log buffer and the info bar
 func InitGlobals() {
+	// Quitting an embedded editor leaves from inside the key's action, before the key is cleared, and
+	// the next one in the process started with it half typed: its first Ctrl-q did nothing.
+	for _, bindings := range []*KeyTree{BufBindings, InfoBindings, InfoBufBindings, TermBindings} {
+		bindings.ResetEvents()
+	}
 	InfoBar = NewInfoBar()
 	buffer.LogBuf = buffer.NewBufferFromString("", "", buffer.BTLog)
 	buffer.LogBuf.SetName("Log")
