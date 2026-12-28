@@ -1,34 +1,35 @@
 package config
 
-import (
-	"sync"
-	"time"
-)
+import "time"
 
-var Autosave chan bool
-var autotime chan float64
-var autosaveMu sync.Mutex
-var autosaveStop chan struct{}
-var autosaveDone chan struct{}
+// AutoSave is the timer that says when an editor saves what it has open.
+type AutoSave struct {
+	Ticks chan bool
 
-func init() {
-	Autosave = make(chan bool)
-	autotime = make(chan float64, 1)
+	seconds chan float64
+	stop    chan struct{}
+	done    chan struct{}
 }
 
+// Saver is the timer of the editor that runs, if it has been started.
+var Saver *AutoSave
+
 func SetAutoTime(a float64) {
+	if Saver == nil {
+		return
+	}
 	select {
-	case autotime <- a:
+	case Saver.seconds <- a:
 		return
 	default:
 	}
 	// Replace stale pending values instead of blocking shutdown paths.
 	select {
-	case <-autotime:
+	case <-Saver.seconds:
 	default:
 	}
 	select {
-	case autotime <- a:
+	case Saver.seconds <- a:
 	default:
 	}
 }
@@ -36,66 +37,60 @@ func SetAutoTime(a float64) {
 func StartAutoSave() {
 	StopAutoSave()
 
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	autosaveMu.Lock()
-	autosaveStop = stop
-	autosaveDone = done
-	autosaveMu.Unlock()
+	Saver = &AutoSave{
+		Ticks:   make(chan bool),
+		seconds: make(chan float64, 1),
+		stop:    make(chan struct{}),
+		done:    make(chan struct{}),
+	}
+	go Saver.run()
+}
 
-	go func() {
-		defer close(done)
-		var a float64
-		var t *time.Timer
-		var elapsed <-chan time.Time
-		for {
-			select {
-			case <-stop:
+func (s *AutoSave) run() {
+	defer close(s.done)
+	var a float64
+	var t *time.Timer
+	var elapsed <-chan time.Time
+	for {
+		select {
+		case <-s.stop:
+			if t != nil {
+				t.Stop()
+			}
+			return
+		case a = <-s.seconds:
+			if t != nil {
+				t.Stop()
+				for len(elapsed) > 0 {
+					<-elapsed
+				}
+			}
+			if a > 0 {
 				if t != nil {
-					t.Stop()
-				}
-				return
-			case a = <-autotime:
-				if t != nil {
-					t.Stop()
-					for len(elapsed) > 0 {
-						<-elapsed
-					}
-				}
-				if a > 0 {
-					if t != nil {
-						t.Reset(time.Duration(a * float64(time.Second)))
-					} else {
-						t = time.NewTimer(time.Duration(a * float64(time.Second)))
-						elapsed = t.C
-					}
-				}
-			case <-elapsed:
-				if a > 0 {
 					t.Reset(time.Duration(a * float64(time.Second)))
-					select {
-					case Autosave <- true:
-					case <-stop:
-						return
-					}
+				} else {
+					t = time.NewTimer(time.Duration(a * float64(time.Second)))
+					elapsed = t.C
+				}
+			}
+		case <-elapsed:
+			if a > 0 {
+				t.Reset(time.Duration(a * float64(time.Second)))
+				select {
+				case s.Ticks <- true:
+				case <-s.stop:
+					return
 				}
 			}
 		}
-	}()
+	}
 }
 
 func StopAutoSave() {
-	autosaveMu.Lock()
-	stop := autosaveStop
-	done := autosaveDone
-	autosaveStop = nil
-	autosaveDone = nil
-	autosaveMu.Unlock()
-
-	if stop != nil {
-		close(stop)
+	if Saver == nil {
+		return
 	}
-	if done != nil {
-		<-done
-	}
+	close(Saver.stop)
+	<-Saver.done
+	Saver = nil
 }

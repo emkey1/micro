@@ -39,11 +39,13 @@ type backupRequestType int
 const (
 	backupCreate = iota
 	backupRemove
+	backupWrite
 )
 
 type backupRequest struct {
 	buf     *SharedBuffer
 	reqType backupRequestType
+	done    chan struct{}
 }
 
 var requestedBackups map[*SharedBuffer]bool
@@ -60,6 +62,14 @@ func (b *SharedBuffer) CancelBackup() {
 	backupRequestChan <- backupRequest{buf: b, reqType: backupRemove}
 }
 
+// WriteBackups writes the backups that are due with the next tick, for an editor that leaves without
+// having been asked to save.
+func WriteBackups() {
+	done := make(chan struct{})
+	backupRequestChan <- backupRequest{reqType: backupWrite, done: done}
+	<-done
+}
+
 func handleBackupRequest(br backupRequest) {
 	switch br.reqType {
 	case backupCreate:
@@ -68,6 +78,9 @@ func handleBackupRequest(br backupRequest) {
 	case backupRemove:
 		br.buf.RemoveBackup()
 		delete(requestedBackups, br.buf)
+	case backupWrite:
+		periodicBackup()
+		close(br.done)
 	}
 }
 

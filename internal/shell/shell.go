@@ -14,11 +14,27 @@ import (
 	"github.com/micro-editor/micro/v2/internal/util"
 )
 
+// HostCommand is set by a program that has the editor in its own process. The directory of that
+// process isn't the editor's, and this makes a command run in the editor's.
+var HostCommand func(cmd *exec.Cmd)
+
+// Command is exec.Command for the editor.
+func Command(name string, arg ...string) *exec.Cmd {
+	cmd := exec.Command(name, arg...)
+	if HostCommand != nil {
+		HostCommand(cmd)
+	}
+	return cmd
+}
+
 // ExecCommand executes a command using exec
 // It returns any output/errors
 func ExecCommand(name string, arg ...string) (string, error) {
+	return outputOf(Command(name, arg...))
+}
+
+func outputOf(cmd *exec.Cmd) (string, error) {
 	var err error
-	cmd := exec.Command(name, arg...)
 	outputBytes := &bytes.Buffer{}
 	cmd.Stdout = outputBytes
 	cmd.Stderr = outputBytes
@@ -57,8 +73,9 @@ func RunBackgroundShell(input string) (func() string, error) {
 		return nil, errors.New("No arguments")
 	}
 	inputCmd := args[0]
+	cmd := Command(inputCmd, args[1:]...)
 	return func() string {
-		output, err := RunCommand(input)
+		output, err := outputOf(&exec.Cmd{Path: cmd.Path, Args: cmd.Args, Err: cmd.Err})
 
 		str := output
 		if err != nil {
@@ -67,6 +84,10 @@ func RunBackgroundShell(input string) (func() string, error) {
 		return str
 	}, nil
 }
+
+// HostRun is set by a program that has the editor in its own process, whose standard streams the user
+// doesn't see. It runs a command and gives what it printed.
+var HostRun func(input string, cmd *exec.Cmd) (string, error)
 
 // RunInteractiveShell runs a shellcommand interactively
 func RunInteractiveShell(input string, wait bool, getOutput bool) (string, error) {
@@ -79,6 +100,19 @@ func RunInteractiveShell(input string, wait bool, getOutput bool) (string, error
 	}
 	inputCmd := args[0]
 
+	if HostRun != nil {
+		output, err := HostRun(input, Command(inputCmd, args[1:]...))
+		if _, ran := err.(*exec.ExitError); err != nil && !ran {
+			screen.TermMessage(err)
+		} else if wait {
+			screen.TermMessage(output)
+		}
+		if !getOutput {
+			output = ""
+		}
+		return output, err
+	}
+
 	// Shut down the screen because we're going to interact directly with the shell
 	screenb := screen.TempFini()
 
@@ -86,7 +120,7 @@ func RunInteractiveShell(input string, wait bool, getOutput bool) (string, error
 
 	// Set up everything for the command
 	outputBytes := &bytes.Buffer{}
-	cmd := exec.Command(inputCmd, args...)
+	cmd := Command(inputCmd, args...)
 	cmd.Stdin = os.Stdin
 	if getOutput {
 		cmd.Stdout = io.MultiWriter(os.Stdout, outputBytes)

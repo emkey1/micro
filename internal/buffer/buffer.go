@@ -1006,10 +1006,11 @@ func (b *Buffer) UpdateRules() {
 	if b.SyntaxDef != nil {
 		b.Highlighter = highlight.NewHighlighter(b.SyntaxDef)
 		if b.Settings["syntax"].(bool) {
+			redraw := screen.Redrawer()
 			go func() {
 				b.Highlighter.HighlightStates(b)
 				b.Highlighter.HighlightMatches(b, 0, b.End().Y)
-				screen.Redraw()
+				redraw()
 			}()
 		}
 	}
@@ -1394,10 +1395,11 @@ func (b *Buffer) UpdateDiff() {
 	if lineCount < 1000 {
 		b.updateDiff(true)
 	} else if lineCount < 30000 {
+		redraw := screen.Redrawer()
 		b.updateDiffTimer = time.AfterFunc(500*time.Millisecond, func() {
 			b.updateDiffTimer = nil
 			b.updateDiff(false)
-			screen.Redraw()
+			redraw()
 		})
 	} else {
 		// Don't compute diffs for very large files

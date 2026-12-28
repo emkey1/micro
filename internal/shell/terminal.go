@@ -2,7 +2,6 @@ package shell
 
 import (
 	"bytes"
-	"os/exec"
 	"strconv"
 
 	"github.com/micro-editor/micro/v2/internal/buffer"
@@ -74,7 +73,7 @@ func (t *Terminal) Start(execCmd []string, getOutput bool, wait bool, callback f
 		return nil
 	}
 
-	cmd := exec.Command(execCmd[0], execCmd[1:]...)
+	cmd := Command(execCmd[0], execCmd[1:]...)
 	t.output = nil
 	if getOutput {
 		t.output = bytes.NewBuffer([]byte{})
@@ -93,15 +92,16 @@ func (t *Terminal) Start(execCmd []string, getOutput bool, wait bool, callback f
 		callback(out, userargs)
 	}
 
+	redraw := screen.Redrawer()
 	go func() {
 		for {
 			err := Term.Parse()
 			if err != nil {
 				Term.Write([]byte("Press enter to close"))
-				screen.Redraw()
+				redraw()
 				break
 			}
-			screen.Redraw()
+			redraw()
 		}
 		t.Stop()
 	}()

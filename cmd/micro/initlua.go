@@ -56,8 +56,9 @@ func luaImportMicro() *lua.LTable {
 		return action.Tabs
 	}))
 	ulua.L.SetField(pkg, "After", luar.New(ulua.L, func(t time.Duration, f func()) {
+		c := timerChan
 		time.AfterFunc(t, func() {
-			timerChan <- f
+			c <- f
 		})
 	}))
 

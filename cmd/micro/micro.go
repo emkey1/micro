@@ -72,6 +72,7 @@ type pscalRuntimeState struct {
 	timer            chan func()
 	jobs             chan shell.JobFunction
 	closeTerms       chan bool
+	saver            *config.AutoSave
 	tabs             *action.TabList
 	infoBar          *action.InfoPane
 	logBufPane       *action.BufPane
@@ -82,9 +83,23 @@ type pscalRuntimeState struct {
 	modifiedSettings map[string]bool
 	tcellInFD        int
 	tcellOutFD       int
+	args             []string      // what an embedded editor was started with
+	hangup           chan struct{} // closed when the host wants this editor to leave
+	leaving          bool
 }
 
+// The editors of one process share what this package's and the others' variables hold. Whoever has this
+// lock has the state of one editor there, and works for it.
 var pscalScreenBindMu sync.Mutex
+
+// The editor whose state that is.
+var pscalBound *pscalRuntimeState
+
+// Tells an embedding host that this editor's state is bound from now on.
+var pscalNoteBound func(*pscalRuntimeState)
+
+// The host's threads get at an editor's screen with this one.
+var pscalRuntimeRegistryMu sync.Mutex
 
 // What an embedding host hears of the event loop, so that it takes the terminal's input a key at a
 // time and leaves what is typed after the key that quits to whoever has the terminal next.
@@ -106,11 +121,23 @@ func pscalBindRuntimeScreenLocked(rt *pscalRuntimeState) {
 	if rt.events != nil {
 		screen.Events = rt.events
 	}
+	if rt.drawChan != nil {
+		screen.BindDrawChan(rt.drawChan)
+	}
 }
 
 func pscalBindRuntimeStateLocked(rt *pscalRuntimeState) {
 	if rt == nil {
 		return
+	}
+	if pscalBound != rt {
+		// The keys of a binding are followed in one place, and the other editor may have left in the
+		// middle of one: that is how Ctrl-q leaves.
+		action.ResetKeyEvents()
+		pscalBound = rt
+		if pscalNoteBound != nil {
+			pscalNoteBound(rt)
+		}
 	}
 	pscalBindRuntimeScreenLocked(rt)
 	if rt.timer != nil {
@@ -141,6 +168,7 @@ func pscalBindRuntimeStateLocked(rt *pscalRuntimeState) {
 		action.InfoBar = rt.infoBar
 		buffer.SetMessager(rt.infoBar)
 	}
+	config.Saver = rt.saver
 	action.LogBufPane = rt.logBufPane
 	buffer.OpenBuffers = rt.openBuffers
 	buffer.LogBuf = rt.logBuf
@@ -161,7 +189,17 @@ func pscalCaptureRuntimeStateLocked(rt *pscalRuntimeState) {
 	rt.timer = timerChan
 	rt.jobs = shell.Jobs
 	rt.closeTerms = shell.CloseTerms
+	rt.saver = config.Saver
 	rt.sigterm = util.Sigterm
+}
+
+func pscalHungUp(rt *pscalRuntimeState) bool {
+	select {
+	case <-rt.hangup:
+		return true
+	default:
+		return false
+	}
 }
 
 func pscalEnvResizePollingEnabled(rt *pscalRuntimeState) bool {
@@ -324,7 +362,14 @@ func InitFlags() {
 	flagExec = nil
 	flag.Var(&flagExec, "exec", "Run a command after the editor initializes (may be repeated)")
 
-	flag.Parse()
+	flag.CommandLine.Usage = flag.Usage
+	if err := flag.CommandLine.Parse(os.Args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			exit(0)
+		}
+		fmt.Println("\n" + err.Error())
+		exit(2)
+	}
 
 	if *flagVersion {
 		// If -version was passed
@@ -452,7 +497,7 @@ func LoadInput(args []string) []*buffer.Buffer {
 		}
 	} else {
 		btype := buffer.BTDefault
-		embedded := pscalIsEmbeddedRuntime(nil)
+		embedded := pscalIsEmbeddedRuntime(pscalBound)
 		if !embedded && !isatty.IsTerminal(os.Stdout.Fd()) {
 			btype = buffer.BTStdout
 		}
@@ -506,10 +551,23 @@ func checkBackup(name string) error {
 }
 
 func exit(rc int) {
-	exitWithRuntime(nil, rc)
+	exitWithRuntime(pscalBound, rc)
 }
 
+// pscalLeave ends an editor that is not bound, from outside a key's action: nobody asked whether to save.
+func pscalLeave(rt *pscalRuntimeState, rc int) {
+	pscalScreenBindMu.Lock()
+	defer pscalScreenBindMu.Unlock()
+	pscalBindRuntimeStateLocked(rt)
+	buffer.WriteBackups()
+	exitWithRuntime(rt, rc)
+}
+
+// exitWithRuntime ends the editor that is bound.
 func exitWithRuntime(rt *pscalRuntimeState, rc int) {
+	if rt != nil {
+		rt.leaving = true
+	}
 	pscalNoteInput(pscalInputClosed, rt)
 	if config.PluginRuntimeEnabled() {
 		if err := config.RunPluginFn("deinit"); err != nil {
@@ -640,10 +698,38 @@ func pscalMicroMain(rt *pscalRuntimeState) {
 		if r := recover(); r != nil {
 			panic(r)
 		}
-		exitWithRuntime(rt, 0)
+		pscalLeave(rt, 0)
 	}()
 
 	var err error
+
+	// A start changes what all editors of the process share, so they start one at a time, each with lists
+	// and channels of its own.
+	pscalScreenBindMu.Lock()
+	startupLocked := true
+	unlockStartup := func() {
+		if startupLocked {
+			pscalEndStartOutput()
+			pscalCaptureRuntimeStateLocked(rt)
+			pscalScreenBindMu.Unlock()
+			startupLocked = false
+		}
+	}
+	defer unlockStartup()
+	rt.timer = make(chan func())
+	rt.jobs = make(chan shell.JobFunction, 100)
+	rt.closeTerms = make(chan bool)
+	rt.sigterm = make(chan os.Signal, 1)
+	rt.volatileSettings = make(map[string]bool)
+	rt.modifiedSettings = make(map[string]bool)
+	pscalBindRuntimeStateLocked(rt)
+	pscalBeginStartOutput()
+	if rt.args != nil {
+		os.Args = rt.args
+	}
+	if rt.embeddedMode {
+		_, _, _ = pscalSyncGoEnvSizeFromC()
+	}
 
 	InitFlags()
 
@@ -680,19 +766,6 @@ func pscalMicroMain(rt *pscalRuntimeState) {
 		screen.TermMessage(err)
 	}
 
-	// Startup mutates process-global config/action state. Serialize this phase
-	// so each embedded runtime captures its own isolated state snapshot.
-	pscalScreenBindMu.Lock()
-	startupLocked := true
-	unlockStartup := func() {
-		if startupLocked {
-			pscalCaptureRuntimeStateLocked(rt)
-			pscalScreenBindMu.Unlock()
-			startupLocked = false
-		}
-	}
-	defer unlockStartup()
-
 	err = config.InitGlobalSettings()
 	if err != nil {
 		screen.TermMessage(err)
@@ -727,7 +800,9 @@ func pscalMicroMain(rt *pscalRuntimeState) {
 		fmt.Println("Fatal: Micro could not initialize a Screen.")
 		exitWithRuntime(rt, 1)
 	}
+	pscalRuntimeRegistryMu.Lock()
 	rt.screen = screen.Screen
+	pscalRuntimeRegistryMu.Unlock()
 	rt.drawChan = screen.DrawChan()
 	m := clipboard.SetMethod(config.GetGlobalOption("clipboard").(string))
 	clipErr := clipboard.Initialize(m)
@@ -739,10 +814,15 @@ func pscalMicroMain(rt *pscalRuntimeState) {
 					panic(err)
 				}
 			}
+			if !startupLocked {
+				pscalScreenBindMu.Lock()
+				defer pscalScreenBindMu.Unlock()
+				pscalBindRuntimeStateLocked(rt)
+			}
 			if e, ok := err.(*lua.ApiError); ok {
-				fmt.Println("Lua API error:", e)
+				pscalPrint(fmt.Sprintln("Lua API error:", e))
 			} else {
-				fmt.Println("Micro encountered an error:", errors.Wrap(err, 2).ErrorStack(), "\nIf you can reproduce this error, please report it at https://github.com/micro-editor/micro/issues")
+				pscalPrint(fmt.Sprintln("Micro encountered an error:", errors.Wrap(err, 2).ErrorStack(), "\nIf you can reproduce this error, please report it at https://github.com/micro-editor/micro/issues"))
 			}
 			// immediately backup all buffers with unsaved changes
 			for _, b := range buffer.OpenBuffers {
@@ -768,11 +848,6 @@ func pscalMicroMain(rt *pscalRuntimeState) {
 	action.InitBindings()
 	action.InitCommands()
 	action.SetQuitFunc(exit)
-
-	if rt.timer == nil {
-		rt.timer = make(chan func())
-	}
-	timerChan = rt.timer
 
 	err = config.RunPluginFn("preinit")
 	if err != nil {
@@ -829,29 +904,15 @@ func pscalMicroMain(rt *pscalRuntimeState) {
 	screen.Events = rt.events
 	eventsCh := rt.events
 
-	if rt.sigterm == nil {
-		rt.sigterm = make(chan os.Signal, 1)
-	}
 	rt.sighup = make(chan os.Signal, 1)
 	signal.Notify(rt.sigterm, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT)
 	signal.Notify(rt.sighup, syscall.SIGHUP)
 
-	if rt.timer == nil {
-		rt.timer = make(chan func())
-	}
-	timerChan = rt.timer
-	if rt.jobs == nil {
-		rt.jobs = make(chan shell.JobFunction, 100)
-	}
-	shell.Jobs = rt.jobs
-	if rt.closeTerms == nil {
-		rt.closeTerms = make(chan bool)
-	}
-	shell.CloseTerms = rt.closeTerms
 	pollStop := make(chan struct{})
 	pollDone := make(chan struct{})
 	rt.eventPollStop = pollStop
 	rt.eventPollDone = pollDone
+	startCommands := flagExec
 
 	// Release startup lock after capturing final per-runtime references.
 	unlockStartup()
@@ -928,11 +989,19 @@ func pscalMicroMain(rt *pscalRuntimeState) {
 		// time out after 10ms
 	}
 
-	for _, cmd := range flagExec {
-		action.MainTab().CurPane().HandleCommand(cmd)
-	}
+	func() {
+		pscalScreenBindMu.Lock()
+		defer pscalScreenBindMu.Unlock()
+		pscalBindRuntimeStateLocked(rt)
+		defer pscalCaptureRuntimeStateLocked(rt)
+		for _, cmd := range startCommands {
+			action.MainTab().CurPane().HandleCommand(cmd)
+		}
+	}()
 
 	pscalNoteInput(pscalInputReady, rt)
+	// The key that answered a question on the way here has been dealt with.
+	pscalNoteInput(pscalInputFinished, rt)
 	for {
 		DoEvent(rt)
 	}
@@ -949,7 +1018,10 @@ func DoEvent(rt *pscalRuntimeState) {
 	var timerFunc func()
 	runAutosave := false
 	runCloseTerms := false
-	handlingInput := false
+	var autosave <-chan bool
+	if rt.saver != nil {
+		autosave = rt.saver.Ticks
+	}
 
 	// In embedded/iOS mode, bridge code updates COLUMNS/LINES for the active
 	// session and posts SIGWINCH. Polling keeps micro aligned even when terminal
@@ -982,7 +1054,7 @@ func DoEvent(rt *pscalRuntimeState) {
 	case f := <-rt.jobs:
 		// If a new job has finished while running in the background we should execute the callback
 		jobFunc = &f
-	case <-config.Autosave:
+	case <-autosave:
 		runAutosave = true
 	case <-rt.closeTerms:
 		runCloseTerms = true
@@ -990,7 +1062,6 @@ func DoEvent(rt *pscalRuntimeState) {
 		if _, resize := event.(*tcell.EventResize); !resize {
 			// Not deferred: when the key quits, it is never finished with.
 			pscalNoteInput(pscalInputBegun, rt)
-			handlingInput = true
 		}
 	case <-rt.drawChan:
 		for len(rt.drawChan) > 0 {
@@ -999,9 +1070,11 @@ func DoEvent(rt *pscalRuntimeState) {
 	case f := <-rt.timer:
 		timerFunc = f
 	case <-rt.sighup:
-		exitWithRuntime(rt, 0)
+		pscalLeave(rt, 0)
 	case <-rt.sigterm:
-		exitWithRuntime(rt, 0)
+		pscalLeave(rt, 0)
+	case <-rt.hangup:
+		pscalLeave(rt, 0)
 	}
 
 	func() {
@@ -1057,7 +1130,6 @@ func DoEvent(rt *pscalRuntimeState) {
 			screen.TermMessage(err)
 		}
 	}()
-	if handlingInput {
-		pscalNoteInput(pscalInputFinished, rt)
-	}
+	// Whatever it was: a question asked on the way took keys as well.
+	pscalNoteInput(pscalInputFinished, rt)
 }

@@ -8,13 +8,20 @@ var InfoBar *InfoPane
 // LogBufPane is a global log buffer.
 var LogBufPane *BufPane
 
+// ResetKeyEvents forgets the keys of a binding that is half typed.
+func ResetKeyEvents() {
+	for _, bindings := range []*KeyTree{BufBindings, InfoBindings, InfoBufBindings, TermBindings} {
+		if bindings != nil {
+			bindings.ResetEvents()
+		}
+	}
+}
+
 // InitGlobals initializes the log buffer and the info bar
 func InitGlobals() {
 	// Quitting an embedded editor leaves from inside the key's action, before the key is cleared, and
 	// the next one in the process started with it half typed: its first Ctrl-q did nothing.
-	for _, bindings := range []*KeyTree{BufBindings, InfoBindings, InfoBufBindings, TermBindings} {
-		bindings.ResetEvents()
-	}
+	ResetKeyEvents()
 	InfoBar = NewInfoBar()
 	buffer.LogBuf = buffer.NewBufferFromString("", "", buffer.BTLog)
 	buffer.LogBuf.SetName("Log")

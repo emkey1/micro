@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -150,7 +149,7 @@ func (h *BufPane) TextFilterCmd(args []string) {
 			sel = c.GetSelection()
 		}
 		var bout, berr bytes.Buffer
-		cmd := exec.Command(args[0], args[1:]...)
+		cmd := shell.Command(args[0], args[1:]...)
 		cmd.Stdin = strings.NewReader(string(sel))
 		cmd.Stderr = &berr
 		cmd.Stdout = &bout
@@ -890,9 +889,10 @@ func (h *BufPane) RunCmd(args []string) {
 	if err != nil {
 		InfoBar.Error(err)
 	} else {
+		bar, redraw := InfoBar, screen.Redrawer()
 		go func() {
-			InfoBar.Message(runf())
-			screen.Redraw()
+			bar.Message(runf())
+			redraw()
 		}()
 	}
 }

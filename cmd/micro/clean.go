@@ -12,16 +12,27 @@ import (
 
 	"github.com/micro-editor/micro/v2/internal/buffer"
 	"github.com/micro-editor/micro/v2/internal/config"
+	"github.com/micro-editor/micro/v2/internal/screen"
 	"github.com/micro-editor/micro/v2/internal/util"
 )
 
 func shouldContinue() bool {
-	reader := bufio.NewReader(os.Stdin)
-	fmt.Print("Continue [Y/n]: ")
-	text, err := reader.ReadString('\n')
-	if err != nil {
-		fmt.Println(err)
-		return false
+	const question = "Continue [Y/n]: "
+	var text string
+	if screen.HostAsk != nil {
+		var ok bool
+		if text, ok = screen.HostAsk(question); !ok {
+			return false
+		}
+	} else {
+		var err error
+		reader := bufio.NewReader(os.Stdin)
+		fmt.Print(question)
+		text, err = reader.ReadString('\n')
+		if err != nil {
+			fmt.Println(err)
+			return false
+		}
 	}
 
 	text = strings.TrimRight(text, "\r\n")

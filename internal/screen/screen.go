@@ -50,16 +50,30 @@ func Unlock() {
 
 // Redraw schedules a redraw with the draw channel
 func Redraw() {
-	select {
-	case drawChan <- true:
-	default:
-		// channel is full
+	Redrawer()()
+}
+
+// Redrawer returns the Redraw for a goroutine. By the time that one has done its work another
+// screen may be bound, and the redraw is for the screen that was bound when the work began.
+func Redrawer() func() {
+	c := drawChan
+	return func() {
+		select {
+		case c <- true:
+		default:
+			// channel is full
+		}
 	}
 }
 
 // DrawChan returns the draw channel
 func DrawChan() chan bool {
 	return drawChan
+}
+
+// BindDrawChan makes Redraw write to c.
+func BindDrawChan(c chan bool) {
+	drawChan = c
 }
 
 type screenCell struct {
@@ -156,6 +170,12 @@ func UnregisterRawSeq(r string) {
 
 // TempFini shuts the screen down temporarily
 func TempFini() bool {
+	if HostAsk != nil {
+		// Nothing else in the host's process writes on this editor's terminal, and a screen started
+		// again would be on the process's own.
+		return true
+	}
+
 	screenWasNil := Screen == nil
 
 	if !screenWasNil {

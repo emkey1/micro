@@ -12,6 +12,12 @@ import (
 // This only works on linux and has no default binding.
 // This code was adapted from the suspend code in nsf/godit
 func (*BufPane) Suspend() bool {
+	if screen.HostAsk != nil {
+		// The process group is the host's.
+		InfoBar.Error("micro can't be suspended here")
+		return false
+	}
+
 	screenb := screen.TempFini()
 
 	// suspend the process group

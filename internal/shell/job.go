@@ -61,7 +61,7 @@ func JobStart(cmd string, onStdout, onStderr, onExit func(string, []any), userar
 // It returns an *exec.Cmd as the job id
 func JobSpawn(cmdName string, cmdArgs []string, onStdout, onStderr, onExit func(string, []any), userargs ...any) *Job {
 	// Set up everything correctly if the functions have been provided
-	proc := exec.Command(cmdName, cmdArgs...)
+	proc := Command(cmdName, cmdArgs...)
 	var outbuf bytes.Buffer
 	if onStdout != nil {
 		proc.Stdout = &CallbackFile{&outbuf, onStdout, userargs}

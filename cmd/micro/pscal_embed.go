@@ -37,13 +37,11 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
-	"sync"
 	"unsafe"
 
 	"github.com/micro-editor/tcell/v2"
 )
 
-var pscalRuntimeRegistryMu sync.Mutex
 var pscalRuntimeRegistry = map[uint64]*pscalRuntimeState{}
 
 func pscalSessionIDFromHost() uint64 {
@@ -68,6 +66,10 @@ func init() {
 	pscalInputFinished = func(rt *pscalRuntimeState) { C.pscal_micro_input_finished(C.uint64_t(rt.sessionID)) }
 	pscalInputClosed = func(rt *pscalRuntimeState) { C.pscal_micro_input_closed(C.uint64_t(rt.sessionID)) }
 }
+
+// pscalLaunchContext says for which session an editor starts, and on which descriptors. The tests have
+// their own.
+var pscalLaunchContext = pscalPopulateRuntimeLaunchContext
 
 func pscalPopulateRuntimeLaunchContext(rt *pscalRuntimeState) {
 	if rt == nil {
@@ -126,8 +128,12 @@ func pscalPostRuntimeResize(sessionID uint64, cols, rows int) bool {
 	}
 	pscalRuntimeRegistryMu.Lock()
 	rt := pscalRuntimeRegistry[sessionID]
+	var scr tcell.Screen
+	if rt != nil {
+		scr = rt.screen
+	}
 	pscalRuntimeRegistryMu.Unlock()
-	if rt == nil || rt.screen == nil {
+	if scr == nil {
 		return false
 	}
 	rt.lastResizeCols = cols
@@ -135,11 +141,11 @@ func pscalPostRuntimeResize(sessionID uint64, cols, rows int) bool {
 	defer func() {
 		_ = recover()
 	}()
-	if applier, ok := rt.screen.(interface{ PSCALApplyResize(int, int) }); ok {
+	if applier, ok := scr.(interface{ PSCALApplyResize(int, int) }); ok {
 		applier.PSCALApplyResize(cols, rows)
 		return true
 	}
-	return rt.screen.PostEvent(tcell.NewEventResize(cols, rows)) == nil
+	return scr.PostEvent(tcell.NewEventResize(cols, rows)) == nil
 }
 
 func pscalHasConfigDirFlag(args []string) bool {
@@ -178,10 +184,10 @@ func pscalPrepareConfigEnv() (configDir string) {
 	}
 	xdgHome := filepath.Join(workdir, ".config")
 	configDir = filepath.Join(xdgHome, "micro")
-	_ = os.Setenv("PSCALI_WORKDIR", workdir)
-	_ = os.Setenv("HOME", workdir)
-	_ = os.Setenv("XDG_CONFIG_HOME", xdgHome)
-	_ = os.Setenv("MICRO_CONFIG_HOME", configDir)
+	pscalSetenv("PSCALI_WORKDIR", workdir)
+	pscalSetenv("HOME", workdir)
+	pscalSetenv("XDG_CONFIG_HOME", xdgHome)
+	pscalSetenv("MICRO_CONFIG_HOME", configDir)
 	_ = os.MkdirAll(configDir, 0o700)
 	return configDir
 }
@@ -201,27 +207,16 @@ func pscalRunEmbedded(args []string) (status int) {
 	if configDir == "" {
 		fmt.Fprintln(os.Stderr, "micro: warning: unable to resolve writable config directory")
 	}
-	args = pscalInjectConfigDir(args, configDir)
-	savedArgs := os.Args
-	savedEmbeddedEnv, hadEmbeddedEnv := os.LookupEnv("PSCAL_MICRO_EMBEDDED")
+	// Never taken back: the terminal library asks for it too, and another editor may still run.
+	_ = os.Setenv("PSCAL_MICRO_EMBEDDED", "1")
 	rt := &pscalRuntimeState{
 		embeddedMode: true,
-		sessionID:    0,
+		args:         pscalInjectConfigDir(args, configDir),
+		hangup:       make(chan struct{}),
 	}
-	pscalPopulateRuntimeLaunchContext(rt)
+	pscalLaunchContext(rt)
 	pscalRegisterRuntime(rt)
-	os.Args = args
-	_ = os.Setenv("PSCAL_MICRO_EMBEDDED", "1")
-	_, _, _ = pscalSyncGoEnvSizeFromC()
-	defer func() {
-		os.Args = savedArgs
-		pscalUnregisterRuntime(rt)
-		if hadEmbeddedEnv {
-			_ = os.Setenv("PSCAL_MICRO_EMBEDDED", savedEmbeddedEnv)
-		} else {
-			_ = os.Unsetenv("PSCAL_MICRO_EMBEDDED")
-		}
-	}()
+	defer pscalUnregisterRuntime(rt)
 
 	defer func() {
 		if r := recover(); r != nil {
@@ -229,8 +224,7 @@ func pscalRunEmbedded(args []string) (status int) {
 				status = code
 				return
 			}
-			fmt.Fprintf(os.Stderr, "micro: internal panic: %v\n", r)
-			fmt.Fprintf(os.Stderr, "micro: panic stack:\n%s\n", debug.Stack())
+			pscalWriteOutput(fmt.Sprintf("micro: internal panic: %v\nmicro: panic stack:\n%s\n", r, debug.Stack()))
 			status = 1
 		}
 	}()
