@@ -399,6 +399,10 @@ func ReplaceHome(path string) (string, error) {
 	var err error
 
 	homeString := strings.Split(path, "/")[0]
+	if home := os.Getenv("HOME"); homeString == "~" && home != "" && os.Getenv("PSCAL_MICRO_EMBEDDED") != "" {
+		// Inside an app the home is the one of the app's shell, not that of the user who runs the app.
+		return strings.Replace(path, homeString, home, 1), nil
+	}
 	if homeString == "~" {
 		userData, err = user.Current()
 		if err != nil {

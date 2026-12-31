@@ -161,7 +161,18 @@ func pscalHasConfigDirFlag(args []string) bool {
 	return false
 }
 
-func pscalResolveWorkdir() string {
+// pscalResolveWorkdir is the home that the host's shell has. The host names the folder for the settings in it as the
+// first -config-dir. Go's own copy of the environment is from the start of the process, and has the user's real home.
+func pscalResolveWorkdir(args []string) string {
+	for i := 1; i+1 < len(args); i++ {
+		if args[i] != "-config-dir" {
+			continue
+		}
+		if home := strings.TrimSuffix(args[i+1], "/.config/micro"); home != args[i+1] && home != "" {
+			return home
+		}
+		break
+	}
 	workdir := os.Getenv("PSCALI_WORKDIR")
 	if workdir != "" {
 		return workdir
@@ -177,8 +188,8 @@ func pscalResolveWorkdir() string {
 	return ""
 }
 
-func pscalPrepareConfigEnv() (configDir string) {
-	workdir := pscalResolveWorkdir()
+func pscalPrepareConfigEnv(args []string) (configDir string) {
+	workdir := pscalResolveWorkdir(args)
 	if workdir == "" {
 		return ""
 	}
@@ -203,7 +214,7 @@ func pscalInjectConfigDir(args []string, configDir string) []string {
 }
 
 func pscalRunEmbedded(args []string) (status int) {
-	configDir := pscalPrepareConfigEnv()
+	configDir := pscalPrepareConfigEnv(args)
 	if configDir == "" {
 		fmt.Fprintln(os.Stderr, "micro: warning: unable to resolve writable config directory")
 	}

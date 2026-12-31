@@ -651,3 +651,28 @@ func TestWrap(t *testing.T) {
 		}
 	}
 }
+
+func TestHomeIsTheHostsOwn(t *testing.T) {
+	t.Setenv("PSCALI_WORKDIR", "")
+	t.Setenv("PSCALI_CONTAINER_ROOT", "")
+	t.Setenv("HOME", "/Users/somebody")
+	t.Setenv("PSCAL_MICRO_EMBEDDED", "1")
+	for _, c := range []struct {
+		home string
+		args []string
+	}{
+		{"/app/Documents/home", []string{"micro", "-config-dir", "/app/Documents/home/.config/micro", "a.txt"}},
+		{"/app/Documents/home", []string{"micro", "-config-dir", "/app/Documents/home/.config/micro", "-config-dir", "/mine"}},
+		{"/Users/somebody", []string{"micro", "-config-dir", "/mine", "a.txt"}},
+		{"/Users/somebody", []string{"micro"}},
+	} {
+		if got := pscalResolveWorkdir(c.args); got != c.home {
+			t.Errorf("%v: home %q, not %q", c.args, got, c.home)
+		}
+	}
+	for path, want := range map[string]string{"~/a.txt": "/Users/somebody/a.txt", "~": "/Users/somebody", "/~/a": "/~/a"} {
+		if got, err := util.ReplaceHome(path); err != nil || got != want {
+			t.Errorf("%s: %q, not %q (%v)", path, got, want, err)
+		}
+	}
+}
